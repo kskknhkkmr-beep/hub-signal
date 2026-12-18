@@ -1,0 +1,37 @@
+# wf-fingerprint（hub-signal 用。kuro-wake の指紋を5分おきに読み、変わったときだけ公開の fp/kuro-wake.txt に書く。2026-12-18 クロ）
+# 置く場所: hub-signal/.github/workflows/wf-fingerprint.yml
+# 読む鍵 KURO_FP_TOKEN：hub-mailbox・hub-mailbox-umi・hub-mailbox-jin の Contents 読み取りだけ（新しく作る。kuro-wake の鍵とは別）
+# 書くのはこの箱の fp/ だけ（GITHUB_TOKEN）。中身は指紋と時刻だけ。秘密・本文は書かない
+name: wf-fingerprint
+on:
+  schedule: [{ cron: '*/5 * * * *' }]
+  workflow_dispatch: {}
+permissions: {}
+concurrency: { group: wf-fingerprint, cancel-in-progress: false }
+jobs:
+  fp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: true }
+      - name: read fingerprints (read-only key)
+        env: { R: '${{ secrets.KURO_FP_TOKEN }}' }
+        run: |
+          set -euo pipefail
+          get() { curl -sf -H "Authorization: Bearer $R" -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/kskknhkkmr-beep/$1/contents/$2" | sha256sum | cut -d' ' -f1; }
+          {
+            echo "hub-mailbox-umi/.github/workflows/kuro-wake.yml $(get hub-mailbox-umi .github/workflows/kuro-wake.yml)"
+            echo "hub-mailbox-jin/.github/workflows/kuro-wake.yml $(get hub-mailbox-jin .github/workflows/kuro-wake.yml)"
+            echo "hub-mailbox/kuro-wake/place.sh $(get hub-mailbox kuro-wake/place.sh)"
+            echo "hub-mailbox/kuro-wake/KURO-RUNBOOK.md $(get hub-mailbox kuro-wake/KURO-RUNBOOK.md)"
+          } > "$RUNNER_TEMP/fp.txt"
+          grep -qE ' [0-9a-f]{64}$' "$RUNNER_TEMP/fp.txt"
+          mkdir -p fp
+          if [ -f fp/kuro-wake.txt ] && diff -q <(grep -v '^checked' fp/kuro-wake.txt) "$RUNNER_TEMP/fp.txt" >/dev/null; then echo "変化なし"; exit 0; fi
+          { cat "$RUNNER_TEMP/fp.txt"; echo "checked $(TZ=Asia/Tokyo date '+%Y-%m-%dT%H:%M:%S+09:00')"; } > fp/kuro-wake.txt
+          git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' add fp/kuro-wake.txt
+          git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' commit -q -m "fp: kuro-wake fingerprint changed"
+          git push -q origin HEAD:main
+          echo "変化あり：fp/kuro-wake.txt を更新"
