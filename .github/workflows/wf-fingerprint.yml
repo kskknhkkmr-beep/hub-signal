@@ -1,14 +1,12 @@
-# wf-fingerprint（hub-signal 用。変わったら signal/fp-… の印も置く（2026-12-18 オーナー承認 14:26）。kuro-wake の指紋を5分おきに読み、変わったときだけ公開の fp/kuro-wake.txt に書く。2026-12-18 クロ）
-# 置く場所: hub-signal/.github/workflows/wf-fingerprint.yml
-# 読む鍵 KURO_FP_TOKEN：hub-mailbox・hub-mailbox-umi・hub-mailbox-jin の Contents 読み取りだけ（新しく作る。kuro-wake の鍵とは別）
-# 書くのはこの箱の fp/ だけ（GITHUB_TOKEN）。中身は指紋と時刻だけ。秘密・本文は書かない
+# wf-fingerprint（hub-signal 用。指紋が承認済みの一覧 fp/expected.txt と違えば失敗にして、オーナーに通知が届くようにする。ジン下書き cca2bcb＋うみ監査 90f532a の条件1・5を反映。オーナー承認 2026-12-18 21:57。クロ）
+# 注意：実行中に main が進むと push がぶつかり、指紋が正しくてもその回は失敗になる。失敗の通知＝書き換え、とは限らない（次の回で自然に戻る。再試行はしない）
 name: wf-fingerprint
 on:
   schedule: [{ cron: '*/5 * * * *' }]
   workflow_dispatch: {}
-  push:                 # 印が置かれるたびにも確かめる（5分おきの予定が遅れても気づけるように。2026-12-18 オーナー承認 14:21）
+  push:
     branches: [main]
-    paths: ['signal/**']
+    paths: ['signal/**', 'fp/expected.txt']   # expected.txt を更新したときも、すぐ照合する（うみ条件1）
 permissions: {}
 concurrency: { group: wf-fingerprint, cancel-in-progress: false }
 jobs:
@@ -17,26 +15,103 @@ jobs:
     timeout-minutes: 3
     permissions: { contents: write }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1（既存指定、実行未確認）
         with: { persist-credentials: true }
-      - name: read fingerprints (read-only key)
+      - name: read and verify fingerprints (read-only key)
         env: { R: '${{ secrets.KURO_FP_TOKEN }}' }
         run: |
           set -euo pipefail
-          get() { curl -sf -H "Authorization: Bearer $R" -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/kskknhkkmr-beep/$1/contents/$2" | sha256sum | cut -d' ' -f1; }
-          {
-            echo "hub-mailbox-umi/.github/workflows/kuro-wake.yml $(get hub-mailbox-umi .github/workflows/kuro-wake.yml)"
-            echo "hub-mailbox-jin/.github/workflows/kuro-wake.yml $(get hub-mailbox-jin .github/workflows/kuro-wake.yml)"
-            echo "hub-mailbox/kuro-wake/place.sh $(get hub-mailbox kuro-wake/place.sh)"
-            echo "hub-mailbox/kuro-wake/KURO-RUNBOOK.md $(get hub-mailbox kuro-wake/KURO-RUNBOOK.md)"
-          } > "$RUNNER_TEMP/fp.txt"
-          grep -qE ' [0-9a-f]{64}$' "$RUNNER_TEMP/fp.txt"
+          targets=(
+            'hub-mailbox-umi/.github/workflows/kuro-wake.yml'
+            'hub-mailbox-jin/.github/workflows/kuro-wake.yml'
+            'hub-mailbox/kuro-wake/place.sh'
+            'hub-mailbox/kuro-wake/KURO-RUNBOOK.md'
+          )
+          tmp=$(mktemp -d "$RUNNER_TEMP/kuro-fp.XXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          [[ -n "$R" ]] || { echo 'ERROR: 読み取り用資格情報未設定' >&2; exit 1; }
+          
+          # 4件すべて取得できた場合だけ観測値を公開する。失敗した通信を空データの指紋にしない。
+          : > "$tmp/current"
+          actual=()
+          for target in "${targets[@]}"; do
+            repo=${target%%/*}
+            path=${target#*/}
+            if ! curl -fsS --max-time 25 \
+              -H "Authorization: Bearer $R" \
+              -H 'Accept: application/vnd.github.raw+json' \
+              "https://api.github.com/repos/kskknhkkmr-beep/$repo/contents/$path" \
+              -o "$tmp/raw"; then
+              echo "ERROR: 取得失敗: $target" >&2
+              exit 1
+            fi
+            digest=$(sha256sum "$tmp/raw")
+            digest=${digest%% *}
+            if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "ERROR: 指紋生成失敗: $target" >&2
+              exit 1
+            fi
+            actual+=("$digest")
+            printf '%s %s\n' "$target" "$digest" >> "$tmp/current"
+          done
+          
+          # 前回値との比較とは独立して、承認済み指紋を毎回検査する。
+          bad=0
+          expected_lines=()
+          if [[ ! -f fp/expected.txt || ! -r fp/expected.txt || -L fp/expected.txt ]]; then
+            echo 'ERROR: fp/expected.txt がない、読み取れない、またはシンボリックリンク' >&2
+            bad=1
+          elif ! mapfile -t expected_lines < fp/expected.txt; then
+            echo 'ERROR: fp/expected.txt の読み取り失敗' >&2
+            bad=1
+          else
+            if (( ${#expected_lines[@]} != ${#targets[@]} )); then
+              echo 'ERROR: fp/expected.txt は指定の4行である必要があります' >&2
+              bad=1
+            fi
+            for i in "${!targets[@]}"; do
+              target=${targets[i]}
+              line=${expected_lines[i]-}
+              prefix="$target "
+              value=${line#"$prefix"}
+              if [[ "$line" != "$prefix"* || ! "$value" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "ERROR: 基準の形式異常または欠落: $target" >&2
+                bad=1
+              elif [[ "${actual[i]}" != "$value" ]]; then
+                echo "ERROR: 指紋不一致: $target expected=$value actual=${actual[i]}" >&2
+                bad=1
+              fi
+            done
+          fi
+          
+          # 前回観測から変わった時だけ、既存の公開指紋と時刻のみの印を更新する。
           mkdir -p fp
-          if [ -f fp/kuro-wake.txt ] && diff -q <(grep -v '^checked' fp/kuro-wake.txt) "$RUNNER_TEMP/fp.txt" >/dev/null; then echo "変化なし"; exit 0; fi
-          { cat "$RUNNER_TEMP/fp.txt"; echo "checked $(TZ=Asia/Tokyo date '+%Y-%m-%dT%H:%M:%S+09:00')"; } > fp/kuro-wake.txt
-          # 変わったら印も置く（うみの見張り役は新しい印で起きる。GITHUB_TOKEN での push なので、この印では次の実行は起きない）
-          mkdir -p signal; s="signal/fp-$(TZ=Asia/Tokyo date +%Y%m%d-%H%M)-${GITHUB_RUN_ID}.txt"; TZ=Asia/Tokyo date '+%Y-%m-%dT%H:%M:%S+09:00' > "$s"
-          git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' add fp/kuro-wake.txt "$s"
-          git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' commit -q -m "fp: kuro-wake fingerprint changed"
-          git push -q origin HEAD:main
-          echo "変化あり：fp/kuro-wake.txt を更新"
+          changed=1
+          if [[ -f fp/kuro-wake.txt ]]; then
+            sed '/^checked/d' fp/kuro-wake.txt > "$tmp/previous"
+            if cmp -s "$tmp/previous" "$tmp/current"; then changed=0; fi
+          fi
+          if (( changed )); then
+            stamp=$(TZ=Asia/Tokyo date '+%Y-%m-%dT%H:%M:%S+09:00')
+            { cat "$tmp/current"; printf 'checked %s\n' "$stamp"; } > fp/kuro-wake.txt
+            mkdir -p signal
+            s="signal/fp-$(TZ=Asia/Tokyo date +%Y%m%d-%H%M)-${GITHUB_RUN_ID}.txt"
+            if [[ -e "$s" || -L "$s" ]]; then
+              echo "ERROR: 印が既存のため上書きしない: $s" >&2
+              exit 1
+            fi
+            printf '%s\n' "$stamp" > "$s"
+            git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' add -- fp/kuro-wake.txt "$s"
+            git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' commit -q -m 'fp: kuro-wake fingerprint changed'
+            git push -q origin HEAD:main
+            echo '変化あり：fp/kuro-wake.txt と印を更新済み'
+          else
+            echo '前回の観測値から変化なし'
+          fi
+          
+          # 変化の有無にかかわらず、異常が直るまで失敗を維持する。
+          if (( bad )); then
+            echo 'ERROR: 承認済み指紋との照合失敗' >&2
+            exit 1
+          fi
+          echo '承認済み指紋4件と一致'
