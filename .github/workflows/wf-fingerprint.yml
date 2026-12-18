@@ -1,4 +1,4 @@
-# wf-fingerprint（hub-signal 用。kuro-wake の指紋を5分おきに読み、変わったときだけ公開の fp/kuro-wake.txt に書く。2026-12-18 クロ）
+# wf-fingerprint（hub-signal 用。変わったら signal/fp-… の印も置く（2026-12-18 オーナー承認 14:26）。kuro-wake の指紋を5分おきに読み、変わったときだけ公開の fp/kuro-wake.txt に書く。2026-12-18 クロ）
 # 置く場所: hub-signal/.github/workflows/wf-fingerprint.yml
 # 読む鍵 KURO_FP_TOKEN：hub-mailbox・hub-mailbox-umi・hub-mailbox-jin の Contents 読み取りだけ（新しく作る。kuro-wake の鍵とは別）
 # 書くのはこの箱の fp/ だけ（GITHUB_TOKEN）。中身は指紋と時刻だけ。秘密・本文は書かない
@@ -34,7 +34,9 @@ jobs:
           mkdir -p fp
           if [ -f fp/kuro-wake.txt ] && diff -q <(grep -v '^checked' fp/kuro-wake.txt) "$RUNNER_TEMP/fp.txt" >/dev/null; then echo "変化なし"; exit 0; fi
           { cat "$RUNNER_TEMP/fp.txt"; echo "checked $(TZ=Asia/Tokyo date '+%Y-%m-%dT%H:%M:%S+09:00')"; } > fp/kuro-wake.txt
-          git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' add fp/kuro-wake.txt
+          # 変わったら印も置く（うみの見張り役は新しい印で起きる。GITHUB_TOKEN での push なので、この印では次の実行は起きない）
+          mkdir -p signal; s="signal/fp-$(TZ=Asia/Tokyo date +%Y%m%d-%H%M)-${GITHUB_RUN_ID}.txt"; TZ=Asia/Tokyo date '+%Y-%m-%dT%H:%M:%S+09:00' > "$s"
+          git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' add fp/kuro-wake.txt "$s"
           git -c user.name='wf-fingerprint[actions]' -c user.email='wf-fingerprint@invalid' commit -q -m "fp: kuro-wake fingerprint changed"
           git push -q origin HEAD:main
           echo "変化あり：fp/kuro-wake.txt を更新"
