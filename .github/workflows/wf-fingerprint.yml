@@ -6,6 +6,9 @@ name: wf-fingerprint
 on:
   schedule: [{ cron: '*/5 * * * *' }]
   workflow_dispatch: {}
+  push:                 # 印が置かれるたびにも確かめる（5分おきの予定が遅れても気づけるように。2026-12-18 オーナー承認 14:21）
+    branches: [main]
+    paths: ['signal/**']
 permissions: {}
 concurrency: { group: wf-fingerprint, cancel-in-progress: false }
 jobs:
