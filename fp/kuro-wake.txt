@@ -1,0 +1,5 @@
+hub-mailbox-umi/.github/workflows/kuro-wake.yml 9b9335f97b00c45c099d718964b8273617066ecebec9e5c35b17269409e4cb12
+hub-mailbox-jin/.github/workflows/kuro-wake.yml 1d15f623fa778937701a053679eb71d25050dd66f11c3bbc82776eb6546bac34
+hub-mailbox/kuro-wake/place.sh 7fdbd51527f1ee82e2eb723a7b660c0bc2984b70541dfeef4f1c91fe778ad0d7
+hub-mailbox/kuro-wake/KURO-RUNBOOK.md f409ac40c106b65a78412cf548971015ca9f9575c021051b769b3559c5cb612f
+checked 2026-12-18T13:44:06+09:00
