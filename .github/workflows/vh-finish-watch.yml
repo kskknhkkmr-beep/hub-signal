@@ -11,12 +11,18 @@ jobs:
   watch:
     if: ${{ vars.VH_WATCH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as vh-surface-watch.yml
         with: { fetch-depth: 0 }
       - run: node tools/vh-finish-watch.mjs
+        timeout-minutes: 56
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+      # 見張り自身が動けなかった時の予備。取り出しの失敗でも動くよう、上の部品は使わない
+      - if: ${{ failure() }}
+        run: gh issue create --repo "$GITHUB_REPOSITORY" --title "[VH見張り $GITHUB_RUN_ID] 見張りが動けませんでした" --body "VHの回が終わったかどうか確かめられていません。クロのチャットを開いて「VH見て」と伝えてください。"
+        env:
           GH_TOKEN: ${{ github.token }}
