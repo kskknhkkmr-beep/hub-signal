@@ -1,0 +1,22 @@
+# Kuro (2026-12-26): Surface の started が届いた瞬間に動き、その回の終わりを見届ける。公開リポジトリなので実行は無料枠。
+name: vh-finish-watch
+on:
+  push:
+    branches: [main]
+    paths: ['signal/vh/*-started-*.json']
+permissions:
+  contents: read
+  issues: write
+jobs:
+  watch:
+    if: ${{ vars.VH_WATCH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as vh-surface-watch.yml
+        with: { fetch-depth: 0 }
+      - run: node tools/vh-finish-watch.mjs
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
