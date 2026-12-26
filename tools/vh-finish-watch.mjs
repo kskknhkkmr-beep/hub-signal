@@ -5,8 +5,13 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {toWire} from './vh-signal.mjs';
-// 全レースを取る時の、終わっているはずの時刻。朝は最後の取得が11:45ごろ、昼は16:20ごろ
-const DUE={1:'11:55',2:'16:40'};
+// 終わっているはずの時刻。1レースの回は開始の55分後、全レースの回は最後の取得（朝11:45ごろ・昼16:20ごろ）の後。
+// どの回から全レースかは vh/all-races-from.json。Surface の設定 all_races_from と同じ値にする
+const DUE={one:{1:'10:15',2:'13:45'},all:{1:'11:55',2:'16:40'}};
+export function dueOf(slot,allFrom){
+ if(!/^\d{4}-\d{2}-\d{2}-[12]$/.test(allFrom??''))throw Error('bad_all_races_from');
+ return Date.parse(slot.date+'T'+DUE[slot.date+'-'+slot.segment>=allFrom?'all':'one'][slot.segment]+':00+09:00');
+}
 export const STARTED=/^signal\/vh\/(\d{4}-\d{2}-\d{2})-seg([12])-started-[0-9a-f]{64}\.json$/;
 // earlier：この知らせより前からあったファイル。同じ回の始まりが先に届いていれば、先の見張りに任せて二重に動かない
 export function slotsFrom(files,raceDays,earlier=[]){
@@ -28,8 +33,8 @@ const WHY={unfinished:'始まりましたが、終わりの記録が出ていま
 export const key=slot=>'[VH '+slot.date+'-'+slot.segment+']';   // 異常の種類が変わっても同じ。重複を防ぐ目印
 export const title=(slot,result)=>key(slot)+' VH異常：'+NAME(slot)+'（'+({unfinished:'終わりの記録なし',unreadable:'確認できず',stopped:'停止',halted:'完全停止'})[result]+'）';
 export const body=(slot,result)=>NAME(slot)+'：'+WHY[result]+'。\nクロのチャットを開いて「VH見て」と伝えてください。Surfaceの再起動や手動での起動はしないでください。\n';
-export async function watch({slot,read,now,sleep,everySec=60}){
- const deadline=Date.parse(slot.date+'T'+DUE[slot.segment]+':00+09:00');
+export async function watch({slot,allFrom,read,now,sleep,everySec=60}){
+ const deadline=dueOf(slot,allFrom);
  for(;;){
   let r='unreadable';try{r=judge({slot,...read()});}catch{}
   if(r==='done')return 'done';
@@ -79,9 +84,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const send=(t,b)=>run('gh',['api','repos/'+repo+'/issues','-f','title='+t,'-f','body='+b,'--jq','.number']);
  const lines=a=>a.map(x=>x+'\n').join('');
  const save=(p,s)=>{writeFileSync(RUNNER_TEMP+'/vh-pending',lines(p));writeFileSync(RUNNER_TEMP+'/vh-sending',lines(s));};
- const days=JSON.parse(readFileSync('vh/race-days.json','utf8'));
+ const days=JSON.parse(readFileSync('vh/race-days.json','utf8')),allFrom=JSON.parse(readFileSync('vh/all-races-from.json','utf8'));
  const files=git(['diff','--name-only','--diff-filter=A',BEFORE,AFTER]).split('\n'),earlier=git(['ls-tree','-r','--name-only',BEFORE,'--','signal/vh']).split('\n');
  const read=reader({git,signalRemote:'origin',signalRef:'refs/heads/main',headRemote:'https://github.com/kskknhkkmr-beep/vh-observe-run.git',headRef:'refs/heads/vh-trial-head'});
- const watchOne=slot=>watch({slot,read,now:()=>Date.now(),sleep:ms=>new Promise(f=>setTimeout(f,ms))});
+ const watchOne=slot=>watch({slot,allFrom,read,now:()=>Date.now(),sleep:ms=>new Promise(f=>setTimeout(f,ms))});
  if(!await watchAll({slots:slotsFrom(files,days,earlier),watchOne,titles,send,save}))process.exitCode=1;   // 次の段（予備の知らせ）が動く
 }

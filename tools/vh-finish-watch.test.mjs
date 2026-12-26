@@ -1,7 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,chmodSync,existsSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {slotsFrom,judge,watch,reader,title,body,key,report,watchAll,notCreated} from './vh-finish-watch.mjs';import {buildSignal,toWire} from './vh-signal.mjs';
+import {slotsFrom,judge,watch,reader,title,body,key,report,watchAll,notCreated,dueOf} from './vh-finish-watch.mjs';import {buildSignal,toWire} from './vh-signal.mjs';
 const H='a'.repeat(64),D='2026-12-26',S={date:D,segment:1},days=[D,'2026-12-27'],at=t=>Date.parse(D+'T'+t+'+09:00');
+const ONE='2026-12-27-2';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'};
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
 function world(){
@@ -12,8 +13,8 @@ function world(){
   signal:(event,o={})=>{const s=buildSignal({event,date:D,segment:1,reason_class:event==='stopped'?'refused':'none',consecutive_denied:0,...o});put(sig,`signal/vh/${s.date}-seg${s.segment}-${event}-${H}.json`,toWire(s)+'\n');},
   finish:(run)=>put(head,'heads-trial.jsonl',JSON.stringify({seq:5,hash:H,run_id:run})+'\n')};
 }
-async function go(w,{from='09:20:10',events={},...o}={}){let n=at(from),polls=0;const r=await watch({slot:S,read:()=>{polls++;return w.read();},now:()=>n,sleep:async ms=>{n+=ms;for(const [t,f] of Object.entries(events))if(n>=at(t)){delete events[t];f();}},everySec:300,...o});return {r,min:Math.round((n-at('09:20:00'))/60000),polls};}
-test('今朝の実例：始まっただけで記録も停止の知らせもない → 11:55に異常',async()=>{const w=world();w.signal('started');const x=await go(w);assert.deepEqual([x.r,x.min],['unfinished',155]);assert.equal(title(S,x.r),'[VH 2026-12-26-1] VH異常：12/26 朝の回（終わりの記録なし）');});
+async function go(w,{from='09:20:10',events={},...o}={}){let n=at(from),polls=0;const r=await watch({slot:S,allFrom:ONE,read:()=>{polls++;return w.read();},now:()=>n,sleep:async ms=>{n+=ms;for(const [t,f] of Object.entries(events))if(n>=at(t)){delete events[t];f();}},everySec:300,...o});return {r,min:Math.round((n-at('09:20:00'))/60000),polls};}
+test('今朝の実例：始まっただけで記録も停止の知らせもない → 10:15に異常',async()=>{const w=world();w.signal('started');const x=await go(w);assert.deepEqual([x.r,x.min],['unfinished',55]);assert.equal(title(S,x.r),'[VH 2026-12-26-1] VH異常：12/26 朝の回（終わりの記録なし）');});
 test('正常に終わった回は、終わった時点で静かに終了',async()=>{const w=world();w.signal('started');const x=await go(w,{events:{'09:40:00':()=>w.finish('trial-202612261-1')}});assert.equal(x.r,'done');assert.ok(x.min<=26);});
 test('断られて止まった・完全停止は、期限を待たずに知らせる（記録が出ていても）',async()=>{
  for(const e of ['stopped','halted']){const w=world();w.signal('started');const x=await go(w,{events:{'09:30:00':()=>{w.signal(e);w.finish('trial-202612261-1');}}});assert.equal(x.r,e);assert.ok(x.min<=16);}
@@ -30,8 +31,8 @@ test('対象は開催日の started だけ。試験の知らせ・ほかの種�
 });
 test('知らせの文に、レースやオッズの情報はない',()=>{for(const r of ['unfinished','unreadable','stopped','halted'])assert.ok(!/undefined|http|race/.test(title(S,r)+body(S,r)));});
 test('ジン1：最後の読み取りが2分かかっても、期限のすぐ後に判定が出る',async()=>{
- let n=at('11:54:59');const r=await watch({slot:S,read:()=>{n+=120000;return {heads:[],signals:[]};},now:()=>n,sleep:async ms=>{n+=ms;}});
- assert.equal(r,'unfinished');assert.ok(n<=at('12:00:00'));
+ let n=at('10:14:59');const r=await watch({slot:S,allFrom:ONE,read:()=>{n+=120000;return {heads:[],signals:[]};},now:()=>n,sleep:async ms=>{n+=ms;}});
+ assert.equal(r,'unfinished');assert.ok(n<=at('10:20:00'));
 });
 test('ジン2：形が正式でない行は、終わりと認めない',()=>{
  const run='trial-202612261-1',ok={seq:5,hash:H,run_id:run},j=h=>judge({slot:S,heads:[h],signals:[]});assert.equal(j(ok),'done');
@@ -48,7 +49,7 @@ test('ジン2：種類が変わっても、101件より前にあっても、同�
  assert.equal(report({slot:S,result:'stopped',titles:()=>[...old,key(S)+' x'],create:()=>assert.fail()}),'already');
  assert.throws(()=>report({slot:S,result:'stopped',titles:()=>{throw Error('gh');},create}));
 });
-test('朝の最後のレースまで取って11:46に終わっても、異常にしない',async()=>{const w=world();w.signal('started');assert.equal((await go(w,{events:{'11:46:00':()=>w.finish('trial-202612261-1')}})).r,'done');});
+test('1レースの回が開始から50分で終わっても、異常にしない',async()=>{const w=world();w.signal('started');assert.equal((await go(w,{events:{'10:10:00':()=>w.finish('trial-202612261-1')}})).r,'done');});
 const yml=readFileSync(new URL('../.github/workflows/vh-finish-watch.yml',import.meta.url),'utf8'),S2={date:D,segment:2};
 function fallback({pending,sending=[],titles=[],listFails=false}){
  const d=mkdtempSync(join(tmpdir(),'vhfb-')),log=join(d,'made'),L=a=>a.map(x=>x+'\n').join('');
@@ -84,6 +85,17 @@ test('同じ回の始まりが2回届いたら、後の方は動かない。別�
  assert.match(yml,/group: vh-finish-watch-\$\{\{ github\.sha \}\}\n {2}cancel-in-progress: false/);
 });
 test('昼の回は、16:21に終われば正常、16:40を過ぎたら異常。GitHubの6時間の上限にも収まる',async()=>{
- const run=async(end)=>{const w=world();let n=at('11:50:20');const r=await watch({slot:S2,read:w.read,now:()=>n,sleep:async ms=>{n+=ms;if(end&&n>=at(end)){end=null;w.finish('trial-202612262-1');}},everySec:900});return [r,n];};
+ const run=async(end)=>{const w=world();let n=at('11:50:20');const r=await watch({slot:S2,allFrom:D+'-1',read:w.read,now:()=>n,sleep:async ms=>{n+=ms;if(end&&n>=at(end)){end=null;w.finish('trial-202612262-1');}},everySec:900});return [r,n];};
  assert.equal((await run('16:21:00'))[0],'done');const [r,n]=await run();assert.equal(r,'unfinished');assert.ok(n<=at('16:41:00')&&n-at('11:50:00')<340*60000);
+});
+test('切替の境目：12/27の朝までは開始の55分後、昼からは全レースの期限',()=>{
+ const due=(date,segment)=>new Date(dueOf({date,segment},ONE)+9*3600e3).toISOString().slice(5,16);
+ assert.deepEqual([due(D,1),due(D,2),due('2026-12-27',1),due('2026-12-27',2),due('2027-01-04',1),due('2027-01-04',2)],['12-26T10:15','12-26T13:45','12-27T10:15','12-27T16:40','01-04T11:55','01-04T16:40']);
+ for(const v of [undefined,null,'all','2026-12-27','2026-12-27-3'])assert.throws(()=>dueOf(S,v));
+ assert.equal(JSON.parse(readFileSync(new URL('../vh/all-races-from.json',import.meta.url),'utf8')),ONE);
+});
+test('全レースの朝が11:46に終わっても、異常にしない',async()=>{const w=world();assert.equal((await go(w,{allFrom:D+'-1',events:{'11:46:00':()=>w.finish('trial-202612261-1')}})).r,'done');});
+test('始まらなかった時の見張り：昼の予定時刻と、昼と判断する条件が同じ',()=>{
+ const y=readFileSync(new URL('../.github/workflows/vh-surface-watch.yml',import.meta.url),'utf8'),crons=[...y.matchAll(/- cron: '([^']+)'/g)].map(m=>m[1]);
+ assert.deepEqual(crons,['45 0 * * *','15 3 * * *']);assert.equal(/github\.event\.schedule == '([^']+)' && '2' \|\| '1'/.exec(y)[1],crons[1]);
 });
