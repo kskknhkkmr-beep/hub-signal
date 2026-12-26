@@ -91,7 +91,7 @@ test('昼の回は、16:21に終われば正常、16:40を過ぎたら異常。G
 test('切替の境目：12/27の朝までは開始の55分後、昼からは全レースの期限',()=>{
  const due=(date,segment)=>new Date(dueOf({date,segment},ONE)+9*3600e3).toISOString().slice(5,16);
  assert.deepEqual([due(D,1),due(D,2),due('2026-12-27',1),due('2026-12-27',2),due('2027-01-04',1),due('2027-01-04',2)],['12-26T10:15','12-26T13:45','12-27T10:15','12-27T16:40','01-04T11:55','01-04T16:40']);
- for(const v of [undefined,null,'all','2026-12-27','2026-12-27-3'])assert.throws(()=>dueOf(S,v));
+ for(const v of [undefined,null,'all','2026-12-27','2026-12-27-3','2026-13-01-1','2026-02-30-2'])assert.throws(()=>dueOf(S,v));
  assert.equal(JSON.parse(readFileSync(new URL('../vh/all-races-from.json',import.meta.url),'utf8')),ONE);
 });
 test('全レースの朝が11:46に終わっても、異常にしない',async()=>{const w=world();assert.equal((await go(w,{allFrom:D+'-1',events:{'11:46:00':()=>w.finish('trial-202612261-1')}})).r,'done');});

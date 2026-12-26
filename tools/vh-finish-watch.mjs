@@ -9,7 +9,8 @@ import {toWire} from './vh-signal.mjs';
 // どの回から全レースかは vh/all-races-from.json。Surface の設定 all_races_from と同じ値にする
 const DUE={one:{1:'10:15',2:'13:45'},all:{1:'11:55',2:'16:40'}};
 export function dueOf(slot,allFrom){
- if(!/^\d{4}-\d{2}-\d{2}-[12]$/.test(allFrom??''))throw Error('bad_all_races_from');
+ const day=typeof allFrom==='string'&&/^\d{4}-\d{2}-\d{2}-[12]$/.test(allFrom)?new Date(allFrom.slice(0,10)+'T00:00:00Z'):null;   // 実在する日付だけ
+ if(!day||!Number.isFinite(+day)||day.toISOString().slice(0,10)!==allFrom.slice(0,10))throw Error('bad_all_races_from');
  return Date.parse(slot.date+'T'+DUE[slot.date+'-'+slot.segment>=allFrom?'all':'one'][slot.segment]+':00+09:00');
 }
 export const STARTED=/^signal\/vh\/(\d{4}-\d{2}-\d{2})-seg([12])-started-[0-9a-f]{64}\.json$/;
