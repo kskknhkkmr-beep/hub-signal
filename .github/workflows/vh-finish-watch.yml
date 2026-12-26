@@ -7,22 +7,38 @@ on:
 permissions:
   contents: read
   issues: write
+# 同じ回の知らせが2つ並んで出ないように、順番に動かす
+concurrency:
+  group: vh-finish-watch
+  cancel-in-progress: false
 jobs:
   watch:
     if: ${{ vars.VH_WATCH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as vh-surface-watch.yml
         with: { fetch-depth: 0 }
       - run: node tools/vh-finish-watch.mjs
-        timeout-minutes: 56
+        timeout-minutes: 76
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
       # 見張り自身が動けなかった時の予備。取り出しの失敗でも動くよう、上の部品は使わない
       - if: ${{ failure() }}
-        run: gh issue create --repo "$GITHUB_REPOSITORY" --title "[VH見張り $GITHUB_RUN_ID] 見張りが動けませんでした" --body "VHの回が終わったかどうか確かめられていません。クロのチャットを開いて「VH見て」と伝えてください。"
+        run: |
+          k=$(cat "$RUNNER_TEMP/vh-slot" 2>/dev/null || true)
+          msg="VHの回が終わったかどうか確かめられていません。クロのチャットを開いて「VH見て」と伝えてください。"
+          if [ -z "$k" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "[VH見張り $GITHUB_RUN_ID] どの回か分からないまま、見張りが動けませんでした" --body "$msg"
+            exit 0
+          fi
+          if t=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[].title'); then
+            case "$t" in *"$k "*) echo "VH_ALERT already"; exit 0;; esac
+          elif [ -e "$RUNNER_TEMP/vh-sending" ]; then
+            echo "VH_ALERT unknown, not resending"; exit 1
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$k VH異常：見張りが動けませんでした" --body "$msg"
         env:
           GH_TOKEN: ${{ github.token }}

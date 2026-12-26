@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,chmodSync,existsSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {slotsFrom,judge,watch,reader,title,body,key,report} from './vh-finish-watch.mjs';import {buildSignal,toWire} from './vh-signal.mjs';
 const H='a'.repeat(64),D='2026-12-26',S={date:D,segment:1},days=[D,'2026-12-27'],at=t=>Date.parse(D+'T'+t+'+09:00');
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'};
@@ -13,7 +13,7 @@ function world(){
   finish:(run)=>put(head,'heads-trial.jsonl',JSON.stringify({seq:5,hash:H,run_id:run})+'\n')};
 }
 async function go(w,{from='09:20:10',events={},...o}={}){let n=at(from),polls=0;const r=await watch({slot:S,read:()=>{polls++;return w.read();},now:()=>n,sleep:async ms=>{n+=ms;for(const [t,f] of Object.entries(events))if(n>=at(t)){delete events[t];f();}},everySec:300,...o});return {r,min:Math.round((n-at('09:20:00'))/60000),polls};}
-test('今朝の実例：始まっただけで記録も停止の知らせもない → 10:10に異常',async()=>{const w=world();w.signal('started');const x=await go(w);assert.deepEqual([x.r,x.min],['unfinished',50]);assert.equal(title(S,x.r),'[VH 2026-12-26-1] VH異常：12/26 朝の回（終わりの記録なし）');});
+test('今朝の実例：始まっただけで記録も停止の知らせもない → 10:30に異常',async()=>{const w=world();w.signal('started');const x=await go(w);assert.deepEqual([x.r,x.min],['unfinished',70]);assert.equal(title(S,x.r),'[VH 2026-12-26-1] VH異常：12/26 朝の回（終わりの記録なし）');});
 test('正常に終わった回は、終わった時点で静かに終了',async()=>{const w=world();w.signal('started');const x=await go(w,{events:{'09:40:00':()=>w.finish('trial-202612261-1')}});assert.equal(x.r,'done');assert.ok(x.min<=26);});
 test('断られて止まった・完全停止は、期限を待たずに知らせる（記録が出ていても）',async()=>{
  for(const e of ['stopped','halted']){const w=world();w.signal('started');const x=await go(w,{events:{'09:30:00':()=>{w.signal(e);w.finish('trial-202612261-1');}}});assert.equal(x.r,e);assert.ok(x.min<=16);}
@@ -29,13 +29,13 @@ test('対象は開催日の started だけ。試験の知らせ・ほかの種�
  assert.deepEqual(slotsFrom([f(D,1,'started'),f(D,1,'started'),f('2026-12-25',1,'started'),f(D,2,'stopped'),'signal/vh/x.json',f(D,3,'started'),'../'+f(D,1,'started')],days),[S]);
 });
 test('知らせの文に、レースやオッズの情報はない',()=>{for(const r of ['unfinished','unreadable','stopped','halted'])assert.ok(!/undefined|http|race/.test(title(S,r)+body(S,r)));});
-test('ジン1：最後の読み取りが2分かかっても、始まりの時刻から60分以内に判定が出る',async()=>{
- let n=at('10:09:59');const r=await watch({slot:S,read:()=>{n+=120000;return {heads:[],signals:[]};},now:()=>n,sleep:async ms=>{n+=ms;}});
- assert.equal(r,'unfinished');assert.ok(n<=at('10:13:00'));
+test('ジン1：最後の読み取りが2分かかっても、期限の直後に判定が出る',async()=>{
+ let n=at('10:29:59');const r=await watch({slot:S,read:()=>{n+=120000;return {heads:[],signals:[]};},now:()=>n,sleep:async ms=>{n+=ms;}});
+ assert.equal(r,'unfinished');assert.ok(n<=at('10:33:00'));
 });
 test('ジン2：形が正式でない行は、終わりと認めない',()=>{
  const run='trial-202612261-1',ok={seq:5,hash:H,run_id:run},j=h=>judge({slot:S,heads:[h],signals:[]});assert.equal(j(ok),'done');
- for(const h of [{run_id:run},{...ok,seq:-1},{...ok,seq:'5'},{...ok,hash:'x'},{...ok,extra:1},{...ok,run_id:run+'0'},null,[],'x'])assert.equal(j(h),'waiting');
+ for(const h of [{run_id:run},{...ok,seq:-1},{...ok,seq:'5'},{...ok,hash:'x'},{...ok,extra:1},{...ok,run_id:run+'0'},null,[],'x',{...ok,hash:[H]}])assert.equal(j(h),'waiting');
 });
 test('ジン2：停止と終わりの記録が両方あれば停止。別の回の停止・再開は混ざらない',()=>{
  const heads=[{seq:5,hash:H,run_id:'trial-202612261-1'}],s=(event,o)=>({event,date:D,segment:1,...o});
@@ -48,3 +48,18 @@ test('ジン2：種類が変わっても、101件より前にあっても、同�
  assert.equal(report({slot:S,result:'stopped',titles:()=>[...old,key(S)+' x'],create:()=>assert.fail()}),'already');
  assert.throws(()=>report({slot:S,result:'stopped',titles:()=>{throw Error('gh');},create}));
 });
+test('ジン3：開始から55分で正常に終わっても、異常にしない',async()=>{const w=world();w.signal('started');assert.equal((await go(w,{events:{'10:15:00':()=>w.finish('trial-202612261-1')}})).r,'done');});
+const yml=readFileSync(new URL('../.github/workflows/vh-finish-watch.yml',import.meta.url),'utf8');
+function fallback({slot,sending,titles=[],listFails=false}){
+ const d=mkdtempSync(join(tmpdir(),'vhfb-')),log=join(d,'made');
+ writeFileSync(join(d,'gh'),`#!/bin/sh\nif [ "$1" = api ]; then ${listFails?'exit 1':`cat "${d}/titles"`}; else echo "$*" >> "${log}"; fi\n`);chmodSync(join(d,'gh'),0o755);
+ writeFileSync(join(d,'titles'),titles.join('\n')+'\n');if(slot)writeFileSync(join(d,'vh-slot'),key(S));if(sending)writeFileSync(join(d,'vh-sending'),'1');
+ const sh=yml.split('        run: |\n')[1].split('\n        env:')[0].replace(/^ {10}/gm,'');
+ const r=spawnSync('bash',['-e','-c',sh],{encoding:'utf8',env:{PATH:d+':'+process.env.PATH,RUNNER_TEMP:d,GITHUB_REPOSITORY:'o/r',GITHUB_RUN_ID:'7'}});
+ return {code:r.status,made:existsSync(log)?readFileSync(log,'utf8'):''};
+}
+test('ジン1：同じ見張りは並んで順番に動く',()=>assert.match(yml,/concurrency:\n {2}group: vh-finish-watch\n {2}cancel-in-progress: false/));
+test('ジン1：予備の知らせは、同じ回の知らせがあれば出さない',()=>{const x=fallback({slot:true,sending:true,titles:['別の件',title(S,'stopped')]});assert.deepEqual([x.code,x.made],[0,'']);});
+test('ジン1：同じ回の知らせがなければ、回の目印を付けて1件だけ',()=>{for(const sending of [false,true]){const x=fallback({slot:true,sending});assert.equal(x.code,0);assert.equal(x.made.split('\n').filter(Boolean).length,1);assert.ok(x.made.includes(key(S)));}});
+test('ジン1：送った結果が分からず一覧も読めない時は、送り直さず失敗のまま',()=>{const x=fallback({slot:true,sending:true,listFails:true});assert.deepEqual([x.code,x.made],[1,'']);assert.ok(fallback({slot:true,listFails:true}).made);});
+test('ジン1：どの回か分からない失敗は、別の知らせ',()=>assert.ok(fallback({}).made.includes('どの回か分からない')));

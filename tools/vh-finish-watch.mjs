@@ -1,7 +1,7 @@
 // Kuro (2026-12-26): 「始まった」の知らせで起き、その回が終わるまで見届ける。
 // 終わりの記録が出れば静かに終わる。止まった知らせが来たか、期限までに何も出なければ、1回だけ知らせる。
 // 読むのは公開の2か所だけ（hub-signal の signal/vh、vh-observe-run の vh-trial-head）。オッズが取れたかは見分けられない。
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {toWire} from './vh-signal.mjs';
@@ -11,7 +11,7 @@ export function slotsFrom(files,raceDays){
  const m=new Map();for(const f of files){const x=STARTED.exec(f);if(x&&raceDays.includes(x[1]))m.set(x[1]+'#'+x[2],{date:x[1],segment:Number(x[2])});}
  return [...m.values()];
 }
-const exactHead=h=>h!==null&&typeof h==='object'&&Object.keys(h).sort().join()==='hash,run_id,seq'&&Number.isSafeInteger(h.seq)&&h.seq>=0&&/^[0-9a-f]{64}$/.test(h.hash);
+const exactHead=h=>h!==null&&typeof h==='object'&&typeof h.hash==='string'&&Object.keys(h).sort().join()==='hash,run_id,seq'&&Number.isSafeInteger(h.seq)&&h.seq>=0&&/^[0-9a-f]{64}$/.test(h.hash);
 // 1つの枠は1回しか動かないので、同じ日・同じ朝昼の停止の知らせは、必ずその回のもの。停止と終わりの記録が両方あれば、停止を優先する。
 export function judge({slot,heads,signals}){
  const mine=signals.filter(s=>s.date===slot.date&&s.segment===slot.segment);
@@ -25,7 +25,7 @@ const WHY={unfinished:'始まりましたが、終わりの記録が出ていま
 export const key=slot=>'[VH '+slot.date+'-'+slot.segment+']';   // 異常の種類が変わっても同じ。重複を防ぐ目印
 export const title=(slot,result)=>key(slot)+' VH異常：'+NAME(slot)+'（'+({unfinished:'終わりの記録なし',unreadable:'確認できず',stopped:'停止',halted:'完全停止'})[result]+'）';
 export const body=(slot,result)=>NAME(slot)+'：'+WHY[result]+'。\nクロのチャットを開いて「VH見て」と伝えてください。Surfaceの再起動や手動での起動はしないでください。\n';
-export async function watch({slot,read,now,sleep,limitMin=50,everySec=60}){
+export async function watch({slot,read,now,sleep,limitMin=70,everySec=60}){
  const deadline=Date.parse(slot.date+'T'+START[slot.segment]+':00+09:00')+limitMin*60000;
  for(;;){
   let r='unreadable';try{r=judge({slot,...read()});}catch{}
@@ -50,16 +50,20 @@ export function report({slot,result,titles,create}){
  create(title(slot,result),body(slot,result));return 'created';
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- // 1つの操作は15秒まで。判定の期限（50分）と合わせ、始まりの時刻から60分以内に知らせ終える余裕を残す
+ // 1つの操作は15秒まで。判定の期限は70分（朝は9:30以降・昼は13:00以降のレースを取るので、正常でも終わりが遅くなる）
  const run=(cmd,a)=>{const r=spawnSync(cmd,a,{encoding:'utf8',timeout:15000,maxBuffer:32*1024*1024});if(r.status!==0)throw Error(cmd+'_failed');return r.stdout;};
  const git=a=>run('git',a),repo=process.env.GITHUB_REPOSITORY;
  const titles=()=>run('gh',['api','--paginate','repos/'+repo+'/issues?state=all&per_page=100','--jq','.[].title']).split('\n');
- const create=(t,b)=>run('gh',['issue','create','--repo',repo,'--title',t,'--body',b]);
+ // 予備の知らせと目印を共有する。sending がある時は、送った結果が分からないことがある
+ const note=(name,text)=>{const d=process.env.RUNNER_TEMP;if(d)writeFileSync(d+'/'+name,text);};
+ const send=(t,b)=>run('gh',['issue','create','--repo',repo,'--title',t,'--body',b]);
+ const create=(t,b)=>{note('vh-sending','1');send(t,b);};
  const days=JSON.parse(readFileSync('vh/race-days.json','utf8'));
  const files=git(['diff','--name-only','--diff-filter=A',process.env.BEFORE,process.env.AFTER]).split('\n');
  const read=reader({git,signalRemote:'origin',signalRef:'refs/heads/main',headRemote:'https://github.com/kskknhkkmr-beep/vh-observe-run.git',headRef:'refs/heads/vh-trial-head'});
  let failed=false;
  for(const slot of slotsFrom(files,days)){                 // ふつうは1つ。2つ届いても、遅れた方は期限を過ぎているので待たない
+  note('vh-slot',key(slot));
   const result=await watch({slot,read,now:()=>Date.now(),sleep:ms=>new Promise(f=>setTimeout(f,ms))});
   console.log('VH_FINISH '+slot.date+' seg'+slot.segment+' '+result);
   if(result!=='done')try{console.log('VH_ALERT '+report({slot,result,titles,create}));}catch{failed=true;}
