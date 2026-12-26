@@ -1,7 +1,7 @@
 # DRAFT for the public hub-signal repository (Kuro, 2026-12-21). Not deployed. Placing it needs owner approval.
 # Place as .github/workflows/vh-surface-watch.yml, with tools/vh-missing-check.mjs, a byte copy of signal.mjs
 # saved as tools/vh-signal.mjs, and vh/race-days.json (the race-day list).
-# On race days at about 09:45 and 13:15 JST, writes a 'missing' signal if Surface sent no 'started' for that slot.
+# On race days at about 09:45 and 12:15 JST, writes a 'missing' signal if Surface sent no 'started' for that slot.
 # GitHub schedules can be late or skipped; best effort only. The date comes from the run time, so a run that is late past
 # midnight JST checks the wrong day: no 'missing' on such a day is NOT proof that Surface was fine (umi 13:15, residual risk).
 # vh/race-days.json must be a JSON array of 'YYYY-MM-DD' strings, matching the owner's race-day list.
@@ -9,7 +9,7 @@ name: vh-surface-watch
 on:
   schedule:
     - cron: '45 0 * * *'   # every day 09:45 JST, segment 1 (race days are decided by vh/race-days.json; umi rev3 point 1)
-    - cron: '15 4 * * *'   # every day 13:15 JST, segment 2
+    - cron: '15 3 * * *'   # every day 12:15 JST, segment 2 (noon slot starts 11:50 from 2026-12-27)
   workflow_dispatch:
     inputs:
       segment: { description: '1 or 2', required: true, type: choice, options: ['1','2'] }
@@ -26,7 +26,7 @@ jobs:
       - run: node tools/vh-missing-check.mjs
         env:
           # which schedule fired decides the slot, so a late run cannot look at the wrong slot
-          VH_SEGMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.segment || (github.event.schedule == '15 4 * * *' && '2' || '1') }}
+          VH_SEGMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.segment || (github.event.schedule == '15 3 * * *' && '2' || '1') }}
       - run: |
           git config user.name vh-surface-watch
           git config user.email vh-surface-watch@users.noreply.github.com
