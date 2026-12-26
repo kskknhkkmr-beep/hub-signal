@@ -23,7 +23,7 @@ test('途中の読み取り失敗は続ける。最後まで読めなければ�
  const w=world();let k=0;const flaky={read:()=>{if(++k<3)throw Error('net');return w.read();}};w.finish('trial-202612261-1');assert.equal((await go(flaky)).r,'done');
  assert.equal((await go({read:()=>{throw Error('net');}})).r,'unreadable');
 });
-test('遅れて届いた始まりの知らせは、待たずに判定',async()=>{const w=world(),x=await go(w,{from:'11:00:00'});assert.deepEqual([x.r,x.polls],['unfinished',1]);});
+test('遅れて届いた始まりの知らせは、待たずに判定',async()=>{const w=world(),x=await go(w,{from:'12:30:00'});assert.deepEqual([x.r,x.polls],['unfinished',1]);});
 test('対象は開催日の started だけ。試験の知らせ・ほかの種類・変な名前では動かない',()=>{
  const f=(d,s,e)=>`signal/vh/${d}-seg${s}-${e}-${H}.json`;
  assert.deepEqual(slotsFrom([f(D,1,'started'),f(D,1,'started'),f('2026-12-25',1,'started'),f(D,2,'stopped'),'signal/vh/x.json',f(D,3,'started'),'../'+f(D,1,'started')],days),[S]);
@@ -48,7 +48,7 @@ test('ジン2：種類が変わっても、101件より前にあっても、同�
  assert.equal(report({slot:S,result:'stopped',titles:()=>[...old,key(S)+' x'],create:()=>assert.fail()}),'already');
  assert.throws(()=>report({slot:S,result:'stopped',titles:()=>{throw Error('gh');},create}));
 });
-test('開始から50分で正常に終わっても、異常にしない',async()=>{const w=world();w.signal('started');assert.equal((await go(w,{events:{'10:10:00':()=>w.finish('trial-202612261-1')}})).r,'done');});
+test('朝の最後のレースまで取って11:46に終わっても、異常にしない',async()=>{const w=world();w.signal('started');assert.equal((await go(w,{events:{'11:46:00':()=>w.finish('trial-202612261-1')}})).r,'done');});
 const yml=readFileSync(new URL('../.github/workflows/vh-finish-watch.yml',import.meta.url),'utf8'),S2={date:D,segment:2};
 function fallback({pending,sending=[],titles=[],listFails=false}){
  const d=mkdtempSync(join(tmpdir(),'vhfb-')),log=join(d,'made'),L=a=>a.map(x=>x+'\n').join('');
@@ -82,4 +82,8 @@ test('同じ回の始まりが2回届いたら、後の方は動かない。別�
  const f=(s,h)=>`signal/vh/${D}-seg${s}-started-${h.repeat(64)}.json`;
  assert.deepEqual(slotsFrom([f(1,'b')],days,[f(1,'a')]),[]);assert.deepEqual(slotsFrom([f(2,'b')],days,[f(1,'a')]),[S2]);
  assert.match(yml,/group: vh-finish-watch-\$\{\{ github\.sha \}\}\n {2}cancel-in-progress: false/);
+});
+test('昼の回は、16:21に終われば正常、16:40を過ぎたら異常。GitHubの6時間の上限にも収まる',async()=>{
+ const run=async(end)=>{const w=world();let n=at('11:50:20');const r=await watch({slot:S2,read:w.read,now:()=>n,sleep:async ms=>{n+=ms;if(end&&n>=at(end)){end=null;w.finish('trial-202612262-1');}},everySec:900});return [r,n];};
+ assert.equal((await run('16:21:00'))[0],'done');const [r,n]=await run();assert.equal(r,'unfinished');assert.ok(n<=at('16:41:00')&&n-at('11:50:00')<340*60000);
 });
