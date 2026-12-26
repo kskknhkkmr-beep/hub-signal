@@ -7,20 +7,20 @@ on:
 permissions:
   contents: read
   issues: write
-# 同じ回の知らせが2つ並んで出ないように、順番に動かす
+# やり直しが重ならないよう、同じ始まりの知らせにつき1つずつ。別の回は待たせない（待たせると GitHub が古い待ちを消すため）
 concurrency:
-  group: vh-finish-watch
+  group: vh-finish-watch-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   watch:
     if: ${{ vars.VH_WATCH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 85
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as vh-surface-watch.yml
         with: { fetch-depth: 0 }
       - run: node tools/vh-finish-watch.mjs
-        timeout-minutes: 76
+        timeout-minutes: 62
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
@@ -28,17 +28,19 @@ jobs:
       # 見張り自身が動けなかった時の予備。取り出しの失敗でも動くよう、上の部品は使わない
       - if: ${{ failure() }}
         run: |
-          k=$(cat "$RUNNER_TEMP/vh-slot" 2>/dev/null || true)
           msg="VHの回が終わったかどうか確かめられていません。クロのチャットを開いて「VH見て」と伝えてください。"
-          if [ -z "$k" ]; then
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "[VH見張り $GITHUB_RUN_ID] どの回か分からないまま、見張りが動けませんでした" --body "$msg"
-            exit 0
+          send() { gh issue create --repo "$GITHUB_REPOSITORY" --title "$1" --body "$msg" </dev/null; }
+          if [ ! -e "$RUNNER_TEMP/vh-pending" ]; then
+            send "[VH見張り $GITHUB_RUN_ID] どの回か分からないまま、見張りが動けませんでした"; exit 0
           fi
-          if t=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[].title'); then
-            case "$t" in *"$k "*) echo "VH_ALERT already"; exit 0;; esac
-          elif [ -e "$RUNNER_TEMP/vh-sending" ]; then
-            echo "VH_ALERT unknown, not resending"; exit 1
-          fi
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$k VH異常：見張りが動けませんでした" --body "$msg"
+          t=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[].title' </dev/null) || t=""
+          rc=0
+          while read -r k; do
+            case "$t" in *"$k "*) echo "VH_ALERT already"; continue;; esac
+            # 前の段で送った結果が分からない回は、送り直さず失敗のまま残す
+            if grep -qxF -- "$k" "$RUNNER_TEMP/vh-sending"; then echo "VH_ALERT unknown, not resending"; rc=1; continue; fi
+            send "$k VH異常：見張りが動けませんでした" || rc=1
+          done < "$RUNNER_TEMP/vh-pending"
+          exit $rc
         env:
           GH_TOKEN: ${{ github.token }}

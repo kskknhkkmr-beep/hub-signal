@@ -7,8 +7,10 @@ import {pathToFileURL} from 'node:url';
 import {toWire} from './vh-signal.mjs';
 const START={1:'09:20',2:'12:50'};
 export const STARTED=/^signal\/vh\/(\d{4}-\d{2}-\d{2})-seg([12])-started-[0-9a-f]{64}\.json$/;
-export function slotsFrom(files,raceDays){
- const m=new Map();for(const f of files){const x=STARTED.exec(f);if(x&&raceDays.includes(x[1]))m.set(x[1]+'#'+x[2],{date:x[1],segment:Number(x[2])});}
+// earlier：この知らせより前からあったファイル。同じ回の始まりが先に届いていれば、先の見張りに任せて二重に動かない
+export function slotsFrom(files,raceDays,earlier=[]){
+ const id=x=>x[1]+'#'+x[2],seen=new Set(earlier.map(f=>STARTED.exec(f)).filter(Boolean).map(id));
+ const m=new Map();for(const f of files){const x=STARTED.exec(f);if(x&&raceDays.includes(x[1])&&!seen.has(id(x)))m.set(x[1]+'#'+x[2],{date:x[1],segment:Number(x[2])});}
  return [...m.values()];
 }
 const exactHead=h=>h!==null&&typeof h==='object'&&typeof h.hash==='string'&&Object.keys(h).sort().join()==='hash,run_id,seq'&&Number.isSafeInteger(h.seq)&&h.seq>=0&&/^[0-9a-f]{64}$/.test(h.hash);
@@ -25,7 +27,7 @@ const WHY={unfinished:'始まりましたが、終わりの記録が出ていま
 export const key=slot=>'[VH '+slot.date+'-'+slot.segment+']';   // 異常の種類が変わっても同じ。重複を防ぐ目印
 export const title=(slot,result)=>key(slot)+' VH異常：'+NAME(slot)+'（'+({unfinished:'終わりの記録なし',unreadable:'確認できず',stopped:'停止',halted:'完全停止'})[result]+'）';
 export const body=(slot,result)=>NAME(slot)+'：'+WHY[result]+'。\nクロのチャットを開いて「VH見て」と伝えてください。Surfaceの再起動や手動での起動はしないでください。\n';
-export async function watch({slot,read,now,sleep,limitMin=70,everySec=60}){
+export async function watch({slot,read,now,sleep,limitMin=55,everySec=60}){
  const deadline=Date.parse(slot.date+'T'+START[slot.segment]+':00+09:00')+limitMin*60000;
  for(;;){
   let r='unreadable';try{r=judge({slot,...read()});}catch{}
@@ -49,24 +51,36 @@ export function report({slot,result,titles,create}){
  if(titles().some(t=>t.startsWith(key(slot))))return 'already';
  create(title(slot,result),body(slot,result));return 'created';
 }
+// 複数の回が一度に届いても並べて見届ける。pending＝まだ片付いていない回、sending＝送ったが結果が分からない回。予備の知らせはこの2つを見る
+export async function watchAll({slots,watchOne,titles,send,save}){
+ const pending=new Set(slots.map(key)),sending=new Set(),put=()=>save([...pending],[...sending]);put();
+ await Promise.all(slots.map(async slot=>{
+  const k=key(slot);
+  try{
+   const result=await watchOne(slot);console.log('VH_FINISH '+slot.date+' seg'+slot.segment+' '+result);
+   if(result!=='done')console.log('VH_ALERT '+report({slot,result,titles,create:(t,b)=>{
+    sending.add(k);put();
+    try{send(t,b);}catch(e){if(e.notCreated)sending.delete(k);throw e;}
+   }}));
+   pending.delete(k);
+  }catch{console.log('VH_ALERT failed');}
+  put();
+ }));
+ return pending.size===0;
+}
+// 断られた（HTTP 4xx）と分かる時だけ「作られていない」。時間切れや通信の切断は、作られたかもしれないので分けておく
+export const notCreated=r=>r.status!==null&&/\(HTTP 4\d\d\)/.test(r.stderr??'');
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- // 1つの操作は15秒まで。判定の期限は70分（朝は9:30以降・昼は13:00以降のレースを取るので、正常でも終わりが遅くなる）
- const run=(cmd,a)=>{const r=spawnSync(cmd,a,{encoding:'utf8',timeout:15000,maxBuffer:32*1024*1024});if(r.status!==0)throw Error(cmd+'_failed');return r.stdout;};
- const git=a=>run('git',a),repo=process.env.GITHUB_REPOSITORY;
+ // 1つの操作は15秒まで。判定は開始の55分後。60分以内に知らせ終える余裕を残す
+ const run=(cmd,a)=>{const r=spawnSync(cmd,a,{encoding:'utf8',timeout:15000,maxBuffer:32*1024*1024});if(r.status!==0)throw Object.assign(Error(cmd+'_failed'),{notCreated:notCreated(r)});return r.stdout;};
+ const git=a=>run('git',a),repo=process.env.GITHUB_REPOSITORY,{BEFORE,AFTER,RUNNER_TEMP}=process.env;
  const titles=()=>run('gh',['api','--paginate','repos/'+repo+'/issues?state=all&per_page=100','--jq','.[].title']).split('\n');
- // 予備の知らせと目印を共有する。sending がある時は、送った結果が分からないことがある
- const note=(name,text)=>{const d=process.env.RUNNER_TEMP;if(d)writeFileSync(d+'/'+name,text);};
- const send=(t,b)=>run('gh',['issue','create','--repo',repo,'--title',t,'--body',b]);
- const create=(t,b)=>{note('vh-sending','1');send(t,b);};
+ const send=(t,b)=>run('gh',['api','repos/'+repo+'/issues','-f','title='+t,'-f','body='+b,'--jq','.number']);
+ const lines=a=>a.map(x=>x+'\n').join('');
+ const save=(p,s)=>{writeFileSync(RUNNER_TEMP+'/vh-pending',lines(p));writeFileSync(RUNNER_TEMP+'/vh-sending',lines(s));};
  const days=JSON.parse(readFileSync('vh/race-days.json','utf8'));
- const files=git(['diff','--name-only','--diff-filter=A',process.env.BEFORE,process.env.AFTER]).split('\n');
+ const files=git(['diff','--name-only','--diff-filter=A',BEFORE,AFTER]).split('\n'),earlier=git(['ls-tree','-r','--name-only',BEFORE,'--','signal/vh']).split('\n');
  const read=reader({git,signalRemote:'origin',signalRef:'refs/heads/main',headRemote:'https://github.com/kskknhkkmr-beep/vh-observe-run.git',headRef:'refs/heads/vh-trial-head'});
- let failed=false;
- for(const slot of slotsFrom(files,days)){                 // ふつうは1つ。2つ届いても、遅れた方は期限を過ぎているので待たない
-  note('vh-slot',key(slot));
-  const result=await watch({slot,read,now:()=>Date.now(),sleep:ms=>new Promise(f=>setTimeout(f,ms))});
-  console.log('VH_FINISH '+slot.date+' seg'+slot.segment+' '+result);
-  if(result!=='done')try{console.log('VH_ALERT '+report({slot,result,titles,create}));}catch{failed=true;}
- }
- if(failed)process.exitCode=1;                             // 知らせを出せなかった時は、次の段（予備の知らせ）が動く
+ const watchOne=slot=>watch({slot,read,now:()=>Date.now(),sleep:ms=>new Promise(f=>setTimeout(f,ms))});
+ if(!await watchAll({slots:slotsFrom(files,days,earlier),watchOne,titles,send,save}))process.exitCode=1;   // 次の段（予備の知らせ）が動く
 }
