@@ -5,7 +5,8 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {toWire} from './vh-signal.mjs';
-const START={1:'09:20',2:'12:50'};
+// 全レースを取る時の、終わっているはずの時刻。朝は最後の取得が11:45ごろ、昼は16:20ごろ
+const DUE={1:'11:55',2:'16:40'};
 export const STARTED=/^signal\/vh\/(\d{4}-\d{2}-\d{2})-seg([12])-started-[0-9a-f]{64}\.json$/;
 // earlier：この知らせより前からあったファイル。同じ回の始まりが先に届いていれば、先の見張りに任せて二重に動かない
 export function slotsFrom(files,raceDays,earlier=[]){
@@ -27,8 +28,8 @@ const WHY={unfinished:'始まりましたが、終わりの記録が出ていま
 export const key=slot=>'[VH '+slot.date+'-'+slot.segment+']';   // 異常の種類が変わっても同じ。重複を防ぐ目印
 export const title=(slot,result)=>key(slot)+' VH異常：'+NAME(slot)+'（'+({unfinished:'終わりの記録なし',unreadable:'確認できず',stopped:'停止',halted:'完全停止'})[result]+'）';
 export const body=(slot,result)=>NAME(slot)+'：'+WHY[result]+'。\nクロのチャットを開いて「VH見て」と伝えてください。Surfaceの再起動や手動での起動はしないでください。\n';
-export async function watch({slot,read,now,sleep,limitMin=55,everySec=60}){
- const deadline=Date.parse(slot.date+'T'+START[slot.segment]+':00+09:00')+limitMin*60000;
+export async function watch({slot,read,now,sleep,everySec=60}){
+ const deadline=Date.parse(slot.date+'T'+DUE[slot.segment]+':00+09:00');
  for(;;){
   let r='unreadable';try{r=judge({slot,...read()});}catch{}
   if(r==='done')return 'done';
@@ -71,7 +72,7 @@ export async function watchAll({slots,watchOne,titles,send,save}){
 // 断られた（HTTP 4xx）と分かる時だけ「作られていない」。時間切れや通信の切断は、作られたかもしれないので分けておく
 export const notCreated=r=>r.status!==null&&/\(HTTP 4\d\d\)/.test(r.stderr??'');
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- // 1つの操作は15秒まで。判定は開始の55分後。60分以内に知らせ終える余裕を残す
+ // 1つの操作は15秒まで。判定の時刻は DUE
  const run=(cmd,a)=>{const r=spawnSync(cmd,a,{encoding:'utf8',timeout:15000,maxBuffer:32*1024*1024});if(r.status!==0)throw Object.assign(Error(cmd+'_failed'),{notCreated:notCreated(r)});return r.stdout;};
  const git=a=>run('git',a),repo=process.env.GITHUB_REPOSITORY,{BEFORE,AFTER,RUNNER_TEMP}=process.env;
  const titles=()=>run('gh',['api','--paginate','repos/'+repo+'/issues?state=all&per_page=100','--jq','.[].title']).split('\n');

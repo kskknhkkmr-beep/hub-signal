@@ -15,12 +15,12 @@ jobs:
   watch:
     if: ${{ vars.VH_WATCH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as vh-surface-watch.yml
         with: { fetch-depth: 0 }
       - run: node tools/vh-finish-watch.mjs
-        timeout-minutes: 62
+        timeout-minutes: 340
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}

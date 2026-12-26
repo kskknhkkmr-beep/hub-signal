@@ -13,7 +13,7 @@ function world(){
   finish:(run)=>put(head,'heads-trial.jsonl',JSON.stringify({seq:5,hash:H,run_id:run})+'\n')};
 }
 async function go(w,{from='09:20:10',events={},...o}={}){let n=at(from),polls=0;const r=await watch({slot:S,read:()=>{polls++;return w.read();},now:()=>n,sleep:async ms=>{n+=ms;for(const [t,f] of Object.entries(events))if(n>=at(t)){delete events[t];f();}},everySec:300,...o});return {r,min:Math.round((n-at('09:20:00'))/60000),polls};}
-test('今朝の実例：始まっただけで記録も停止の知らせもない → 10:15に異常',async()=>{const w=world();w.signal('started');const x=await go(w);assert.deepEqual([x.r,x.min],['unfinished',55]);assert.equal(title(S,x.r),'[VH 2026-12-26-1] VH異常：12/26 朝の回（終わりの記録なし）');});
+test('今朝の実例：始まっただけで記録も停止の知らせもない → 11:55に異常',async()=>{const w=world();w.signal('started');const x=await go(w);assert.deepEqual([x.r,x.min],['unfinished',155]);assert.equal(title(S,x.r),'[VH 2026-12-26-1] VH異常：12/26 朝の回（終わりの記録なし）');});
 test('正常に終わった回は、終わった時点で静かに終了',async()=>{const w=world();w.signal('started');const x=await go(w,{events:{'09:40:00':()=>w.finish('trial-202612261-1')}});assert.equal(x.r,'done');assert.ok(x.min<=26);});
 test('断られて止まった・完全停止は、期限を待たずに知らせる（記録が出ていても）',async()=>{
  for(const e of ['stopped','halted']){const w=world();w.signal('started');const x=await go(w,{events:{'09:30:00':()=>{w.signal(e);w.finish('trial-202612261-1');}}});assert.equal(x.r,e);assert.ok(x.min<=16);}
@@ -29,9 +29,9 @@ test('対象は開催日の started だけ。試験の知らせ・ほかの種�
  assert.deepEqual(slotsFrom([f(D,1,'started'),f(D,1,'started'),f('2026-12-25',1,'started'),f(D,2,'stopped'),'signal/vh/x.json',f(D,3,'started'),'../'+f(D,1,'started')],days),[S]);
 });
 test('知らせの文に、レースやオッズの情報はない',()=>{for(const r of ['unfinished','unreadable','stopped','halted'])assert.ok(!/undefined|http|race/.test(title(S,r)+body(S,r)));});
-test('ジン1：最後の読み取りが2分かかっても、60分以内に判定が出る',async()=>{
- let n=at('10:14:59');const r=await watch({slot:S,read:()=>{n+=120000;return {heads:[],signals:[]};},now:()=>n,sleep:async ms=>{n+=ms;}});
- assert.equal(r,'unfinished');assert.ok(n<=at('10:20:00'));
+test('ジン1：最後の読み取りが2分かかっても、期限のすぐ後に判定が出る',async()=>{
+ let n=at('11:54:59');const r=await watch({slot:S,read:()=>{n+=120000;return {heads:[],signals:[]};},now:()=>n,sleep:async ms=>{n+=ms;}});
+ assert.equal(r,'unfinished');assert.ok(n<=at('12:00:00'));
 });
 test('ジン2：形が正式でない行は、終わりと認めない',()=>{
  const run='trial-202612261-1',ok={seq:5,hash:H,run_id:run},j=h=>judge({slot:S,heads:[h],signals:[]});assert.equal(j(ok),'done');
